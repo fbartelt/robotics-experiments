@@ -1,0 +1,17 @@
+# Source material colors and textures converted to Wavefront MTL.
+
+newmtl Gazebo_DarkGrey
+Ka 0.175 0.175 0.175
+Kd 0.175 0.175 0.175
+Ks 0.175 0.175 0.175
+Ns 1.5
+d 1
+illum 2
+
+newmtl Gazebo_Blue
+Ka 0 0 1
+Kd 0 0 1
+Ks 0.1 0.1 0.1
+Ns 1
+d 1
+illum 2

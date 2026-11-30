@@ -24,10 +24,23 @@ state = uav.step([0.15, 0, 0, 0, 0, 0])
 ```
 
 Each factory returns a Uaibot `UAV` and accepts an initial `htm`, a `name`,
-and keyword arguments `dt` and `visual`. Use `visual=False` for physics-only
-runs. Keep the `uav_presets/models` directory with the module. The demo embeds
-the mesh bytes in the scene. Uaibot's normal browser libraries still load
-from their CDNs.
+and keyword arguments `dt`, `visual`, and `asset_base`. Use `visual=False`
+for physics-only runs. By default the presets read from the local
+`uav_presets/models` directory. To host the models on GitHub, upload that
+directory with its subfolders and pass its raw URL to the factory.
+
+```python
+base = (
+    "https://raw.githubusercontent.com/fbartelt/robotics-experiments/"
+    "refs/heads/main/models/uav_presets/models"
+)
+uav = create_omnicopter(name="omni", asset_base=base)
+```
+
+The scene embeds compressed meshes, MTL data, and textures. The supplied UAV
+subclass loads them through the same Uaibot rigid-object playback used by the
+original demo. A modern browser with gzip decompression support and access to
+Uaibot's normal viewer CDNs is required.
 
 ## Model mapping
 
@@ -48,21 +61,35 @@ These are ports of simulation parameters.
 
 ## Meshes and future rotor animation
 
-The OBJ files use meters, body z-up and vertex colors. The PX4 meshes were
-simplified for the browser. X500 surface colors were baked to vertices and
-the small decal planes were omitted. The Omnicopter STL scale and visual
-offset are baked into its body OBJ.
+The OBJ files use meters and body z-up. Each folder contains a body OBJ,
+separate propeller OBJs, an MTL, and any images used by that MTL. Import
+`body.obj` and the relevant rotor OBJs with their MTL in a mesh editor. Apply
+each rotor's `mesh_pose` from `preset.json` to assemble the model. The factory
+handles those transforms automatically.
 
-`body.obj` uses the vehicle origin. Every rotor OBJ uses a local pivot with
-local +z as its spin axis. The PX4 presets reuse the appropriate CW or CCW
-asset per rotor. Crazyflie has four individually split propeller meshes.
-The per-rotor `mesh_pose` in each `preset.json` is the transform from rotor
-mesh frame to body frame. The factory puts the body first in
-`uav.list_model_3d`, followed by one independently placed rotor instance per
-actuator in order. The Crazyflie Menagerie mesh and Gym physics have different
-hub locations. The factory keeps visual pivots at the pictured hubs and
-uses the source physics positions for the wrench map. Propellers are static
-relative to the body in the current playback.
+- **Crazyflie:** the original six fixed visual parts share one body file.
+  The four propellers use the Menagerie material colors and keep their own
+  hubs. The Menagerie visual hubs and the Gym physics positions differ.
+- **x500:** full source triangles for the frame, landing gear, flight controller,
+  motor housings and spinning assemblies. The carbon-fiber texture and the
+  three manufacturer decal planes come from the source. Each propeller and
+  motor bell share the source rotor-link pivot. The fixed motor parts are
+  in the body.
+- **Omnicopter:** full original STL, including the small parts of the central
+  assembly and the motor and frame hardware. The SDF's body scale and offset
+  are baked in. The Iris propellers use the SDF's scale and each link's
+  orientation. Their visual pivots are fitted to the eight circular shaft
+  end caps in the STL, with 1 mm of seating along the shaft. These visual
+  origins differ from the nominal SDF dynamics origins by about 26 to 51 mm.
+  Dynamics continue to use the original rotor positions. The body and
+  propellers use the SDF's Gazebo DarkGrey and Blue materials, translated
+  to MTL. This model depicts the published simulation assembly. It does
+  not add separate circuit boards or cabling absent from its CAD mesh.
+
+The factory adds the body first to `uav.list_model_3d`, followed by one
+independently placed rotor mesh per actuator in order. The local +z axis
+of each rotor mesh is its spin axis. Propellers are static relative to the
+body during the current playback.
 
 ## Sources and asset notices
 
@@ -74,5 +101,7 @@ relative to the body in the current playback.
   and its matching [Iris propeller assets](https://github.com/PX4/PX4-SITL_gazebo-classic/tree/ab7dbc572b4519238f8263ef4a288e6eb80a6076/models/iris/meshes).
   Upstream credits Jaeyoung Lim for this model. The upstream package metadata
   declares BSD. A separate license notice for these mesh files was not found.
+  The named [Gazebo Classic materials](https://github.com/gazebosim/gazebo-classic/blob/gazebo11/media/materials/scripts/gazebo.material)
+  supply the diffuse and specular values.
 
 The available upstream notices are in `uav_presets/models/licenses`.

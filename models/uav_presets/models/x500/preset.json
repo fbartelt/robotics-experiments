@@ -191,5 +191,6 @@
         ]
       ]
     }
-  ]
+  ],
+  "material": "materials.mtl"
 }

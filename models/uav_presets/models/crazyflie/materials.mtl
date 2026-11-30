@@ -1,0 +1,73 @@
+# Source material colors and textures converted to Wavefront MTL.
+
+newmtl Gazebo_DarkGrey
+Ka 0.175 0.175 0.175
+Kd 0.175 0.175 0.175
+Ks 0.175 0.175 0.175
+Ns 1.5
+d 1
+illum 2
+
+newmtl Gazebo_Blue
+Ka 0 0 1
+Kd 0 0 1
+Ks 0.1 0.1 0.1
+Ns 1
+d 1
+illum 2
+
+newmtl polished_plastic
+Ka 0.631 0.659 0.678
+Kd 0.631 0.659 0.678
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl polished_gold
+Ka 0.969 0.878 0.6
+Kd 0.969 0.878 0.6
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl medium_gloss_plastic
+Ka 0.109 0.184 0
+Kd 0.109 0.184 0
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl propeller_plastic
+Ka 0.792 0.82 0.933
+Kd 0.792 0.82 0.933
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl white
+Ka 1 1 1
+Kd 1 1 1
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl body_frame_plastic
+Ka 0.102 0.102 0.102
+Kd 0.102 0.102 0.102
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl burnished_chrome
+Ka 0.898 0.898 0.898
+Kd 0.898 0.898 0.898
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
