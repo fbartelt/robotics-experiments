@@ -41,10 +41,10 @@ d 1
 illum 2
 
 newmtl propeller_plastic
-Ka 0.792 0.82 0.933
-Kd 0.792 0.82 0.933
+Ka 0.035 0.035 0.035
+Kd 0.035 0.035 0.035
 Ks 0.04 0.04 0.04
-Ns 1
+Ns 24
 d 1
 illum 2
 
