@@ -29,7 +29,7 @@ Pl 1
 Ka 1 1 1
 Kd 0.9999999999999999 0.9999999999999999 0.9999999999999999
 Ke 0 0 0
-map_Kd CarbonFiber.png
+map_Kd CF.png
 
 newmtl Metal
 Tr 0.0000
@@ -97,3 +97,143 @@ Pl 1
 Ka 1 1 1
 Kd 0.18824101030547985 0.23137857493305192 0.5882404922253317
 Ke 0 0 0
+
+newmtl Gazebo_DarkGrey
+Ka 0.175 0.175 0.175
+Kd 0.175 0.175 0.175
+Ks 0.175 0.175 0.175
+Ns 1.5
+d 1
+illum 2
+
+newmtl Gazebo_Blue
+Ka 0 0 1
+Kd 0 0 1
+Ks 0.1 0.1 0.1
+Ns 1
+d 1
+illum 2
+
+newmtl LandingFoam-material
+Ka 0.7019608 0.7019608 0.7019608
+Kd 0.7019608 0.7019608 0.7019608
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl LandingRubber-material
+Ka 0.003921569 0.003921569 0.003921569
+Kd 0.003921569 0.003921569 0.003921569
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl CarbonFiber-material
+Ka 1 1 1
+Kd 1 1 1
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+map_Kd CF.png
+
+newmtl Metal-material
+Ka 0.3185468 0.3185468 0.3185468
+Kd 0.3185468 0.3185468 0.3185468
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl RailsRubber-material
+Ka 0.1004815 0.1004815 0.1004815
+Kd 0.1004815 0.1004815 0.1004815
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl FMUK66-material
+Ka 0.9960784 0.9960784 0.9960784
+Kd 0.9960784 0.9960784 0.9960784
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl RailsAntennaHolder-material
+Ka 0.9568627 0.9568627 0
+Kd 0.9568627 0.9568627 0
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl LandingPlastic-material
+Ka 0.5225216 0.5225216 0.5225216
+Kd 0.5225216 0.5225216 0.5225216
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl FMURubber-material
+Ka 0.1882353 0.2313726 0.5882354
+Kd 0.1882353 0.2313726 0.5882354
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl Material_003-material
+Ka 0.25 0.25 0.25
+Kd 0.25 0.25 0.25
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl NXP_FMUK66_FRONT
+Ka 1 1 1
+Kd 1 1 1
+Ks 0 0 0
+Ns 1
+d 1
+illum 2
+map_Kd nxp.png
+
+newmtl NXP_FMUK66_TOP
+Ka 1 1 1
+Kd 1 1 1
+Ks 0 0 0
+Ns 1
+d 1
+illum 2
+map_Kd nxp.png
+
+newmtl RDDRONE_FMUK66_TOP
+Ka 1 1 1
+Kd 1 1 1
+Ks 0 0 0
+Ns 1
+d 1
+illum 2
+map_Kd rd.png
+
+newmtl Material_002-material
+Ka 0.03106355 0.03106355 0.03106355
+Kd 0.03106355 0.03106355 0.03106355
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
+
+newmtl Material_001-material
+Ka 0.25 0.25 0.25
+Kd 0.25 0.25 0.25
+Ks 0.04 0.04 0.04
+Ns 1
+d 1
+illum 2
