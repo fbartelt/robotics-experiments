@@ -2,7 +2,8 @@
 """Reproduce the Figure 3 false-positive comparison from matched random samples.
 
 Install the accompanying geometry and distance modules under uaibot/gpu.
-The reference uses python-fcl. The PDF and raw NPZ data are written to the
+The reference uses python-fcl. PDF export uses Plotly and Kaleido with Chrome
+or Chromium. The extended PDF also uses pypdf. Outputs are written to the
 path prefix passed with --output-prefix.
 
 Pass --run-extended for the cross-product sweep and smooth-minimum comparison
@@ -339,30 +340,75 @@ def false_positive_rates(clearances, scores, tolerances, denominator):
 
 
 def plot_fp_rates(tolerances, rates, labels, elongation, output):
-    import matplotlib.pyplot as plt
+    import plotly.graph_objects as go
+    from plotly.colors import qualitative
+    from plotly.subplots import make_subplots
 
-    height = 2.9 if len(labels) <= 3 else 2.9 + 0.19 * ((len(labels) - 1) // 3)
-    fig, axes = plt.subplots(
-        1, 2, figsize=(7.2, height), sharey=True, layout="constrained"
-    )
     titles = ("Platonic polyhedra", f"Elongated polyhedra ({elongation:g}:1)")
-    styles = ("-", "--", "-.", ":")
-    for ax, values, title in zip(axes, rates, titles):
-        for i, label in enumerate(labels):
-            ax.plot(
-                tolerances, values[:, i], styles[i % len(styles)], label=label, lw=1.7
-            )
-        ax.set(xscale="log", xlabel="ESDF tolerance", title=title)
-        ax.grid(axis="y", alpha=0.25)
-    axes[0].set_ylabel("False-positive rate (%)")
-    fig.legend(
-        *axes[0].get_legend_handles_labels(),
-        loc="outside upper center",
-        ncols=min(3, len(labels)),
-        fontsize=8,
+    fig = make_subplots(
+        rows=1,
+        cols=2,
+        shared_yaxes=True,
+        subplot_titles=titles,
+        horizontal_spacing=0.075,
     )
-    fig.savefig(output, format="pdf")
-    plt.close(fig)
+    dashes = ("solid", "dash", "dashdot", "dot")
+    symbols = ("circle", "square", "diamond", "triangle-up", "cross", "x")
+    for col, values in enumerate(rates, start=1):
+        for i, label in enumerate(labels):
+            color = qualitative.D3[i % len(qualitative.D3)]
+            name = label
+            if r"$\eta_\times=" in label:
+                name = label.replace(r"$\eta_\times=", "η<sub>×</sub> = ").removesuffix(
+                    "$"
+                )
+            fig.add_trace(
+                go.Scatter(
+                    x=tolerances,
+                    y=values[:, i],
+                    name=name,
+                    mode="lines+markers",
+                    line=dict(width=2.5, color=color, dash=dashes[i % len(dashes)]),
+                    marker=dict(size=6, color=color, symbol=symbols[i % len(symbols)]),
+                    legendgroup=str(i),
+                    showlegend=col == 1,
+                ),
+                row=1,
+                col=col,
+            )
+
+    extra_legend_height = 38 * ((len(labels) - 1) // 3)
+    fig.update_layout(
+        template="plotly_white",
+        hovermode="x unified",
+        font=dict(size=20),
+        legend=dict(
+            orientation="h",
+            yref="container",
+            yanchor="top",
+            y=0.99,
+            xanchor="left",
+            x=0.01,
+            entrywidthmode="fraction",
+            entrywidth=0.32,
+            bgcolor="rgba(255,255,255,0.7)",
+        ),
+        margin=dict(l=90, r=16, t=83 + extra_legend_height, b=90, pad=0),
+    )
+    axis_style = dict(
+        automargin=False,
+        title_standoff=15,
+        showline=True,
+        mirror=True,
+        linecolor="black",
+        linewidth=2,
+        zeroline=False,
+    )
+    fig.update_xaxes(type="log", title_text="ESDF tolerance", **axis_style)
+    fig.update_yaxes(**axis_style)
+    fig.update_yaxes(title_text="False-positive rate (%)", row=1, col=1)
+    fig.update_annotations(font_size=20)
+    fig.write_image(output, format="pdf", width=1200, height=480 + extra_legend_height)
 
 
 def main():
@@ -370,7 +416,7 @@ def main():
     parser.add_argument(
         "--samples", type=int, default=500_000, help="configurations per panel"
     )
-    parser.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1))
+    parser.add_argument("--workers", type=int, default=min(27, os.cpu_count() or 1))
     parser.add_argument(
         "--elongation", type=float, default=10.0, help="local x-axis aspect ratio"
     )
@@ -477,25 +523,24 @@ def main():
     pdf.parent.mkdir(parents=True, exist_ok=True)
     extra_data = {}
     if args.run_extended:
-        from matplotlib.backends.backend_pdf import PdfPages
+        from io import BytesIO
+
+        from pypdf import PdfWriter
 
         smooth_columns = [0, *range(lse_column, len(labels))]
         smooth_labels = [labels[0], "Exponential (LSE)", *SMOOTH_MIN_LABELS]
-        with PdfPages(pdf) as pages:
-            plot_fp_rates(
-                tolerances,
-                rates[..., :lse_column],
-                labels[:lse_column],
-                args.elongation,
-                pages,
-            )
-            plot_fp_rates(
-                tolerances,
-                rates[..., smooth_columns],
-                smooth_labels,
-                args.elongation,
-                pages,
-            )
+        with PdfWriter() as pages:
+            for page_rates, page_labels in (
+                (rates[..., :lse_column], labels[:lse_column]),
+                (rates[..., smooth_columns], smooth_labels),
+            ):
+                page = BytesIO()
+                plot_fp_rates(
+                    tolerances, page_rates, page_labels, args.elongation, page
+                )
+                page.seek(0)
+                pages.append(page)
+            pages.write(pdf)
         extra_data["smooth_min_k"] = args.lse_inner_temp * log(2.0)
     else:
         plot_fp_rates(tolerances, rates, labels, args.elongation, pdf)
