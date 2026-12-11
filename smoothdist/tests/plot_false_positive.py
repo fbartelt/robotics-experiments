@@ -37,7 +37,7 @@ def plot_fp_rates(tolerances, rates, labels, elongation, output):
             if "reduced axes" in name:
                 name = name.replace(", reduced axes", "")
             if "normalized cross" in name:
-                name = name.replace("normalized cross",  "η<sub>×</sub> = 0")
+                name = name.replace("normalized cross", "η<sub>×</sub> = 0")
             if r"$\eta_\times=" in name:
                 name = name.replace(r"$\eta_\times=", "η<sub>×</sub> = ").removesuffix(
                     "$"
@@ -56,6 +56,11 @@ def plot_fp_rates(tolerances, rates, labels, elongation, output):
                 row=1,
                 col=col,
             )
+            print(
+                f"{name}, max: {values[:, i].max()}, mean: {values[:, i].mean()}"
+            )
+            tol_10cm = np.nonzero(tolerances > 10e-2)[0][0]
+            print(f"{name}, false-positive at tol=10cm: {values[tol_10cm, i]}")
 
     extra_legend_height = 38 * ((len(labels) - 1) // 3)
     fig.update_layout(
@@ -85,7 +90,7 @@ def plot_fp_rates(tolerances, rates, labels, elongation, output):
         zeroline=False,
     )
     fig.update_xaxes(
-        type="log", tickformat=".2~e", title_text="ESDF tolerance τ", **axis_style
+        type="log", tickformat=".2~e", title_text="ESDF tolerance τ (m)", **axis_style
     )
     fig.update_yaxes(**axis_style)
     fig.update_yaxes(title_text="False-positive rate (%)", row=1, col=1)
@@ -132,8 +137,12 @@ def main():
                 (rates[..., smooth_columns], smooth_labels),
             ):
                 part_name = "minima" if partial else "axes"
-                out_partial = Path(output.__fspath__().rstrip(".pdf") + part_name + ".pdf")
-                plot_fp_rates(tolerances, page_rates, page_labels, elongation, out_partial)
+                out_partial = Path(
+                    output.__fspath__().rstrip(".pdf") + part_name + ".pdf"
+                )
+                plot_fp_rates(
+                    tolerances, page_rates, page_labels, elongation, out_partial
+                )
                 page = BytesIO()
                 plot_fp_rates(tolerances, page_rates, page_labels, elongation, page)
                 page.seek(0)
