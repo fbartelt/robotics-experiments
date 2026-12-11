@@ -10,14 +10,19 @@ Pass --run-extended for the cross-product sweep and smooth-minimum comparison
 with the same seeds, geometries and false-positive metric.
 The smooth-minimum comparison uses the same normalized LSE maximum and sets
 the blend thickness to the exponential minimum's offset at a tie.
+
+The LSE-only PDF sweeps a shared inner and outer temperature. The NPZ also
+records serial CPU timings for full Hölder evaluations from cached local geometry.
 """
 
 import argparse
 import os
+import platform
 from functools import lru_cache, partial
 from math import log, sqrt
 from multiprocessing import Pool
 from pathlib import Path
+from time import perf_counter_ns
 
 import fcl
 import numpy as np
@@ -27,12 +32,15 @@ from scipy.spatial import ConvexHull
 from scipy.special import logsumexp
 from tqdm import tqdm
 
-from uaibot.gpu.distance import _holder_directions
+from uaibot.gpu.distance import _holder_directions, holder_distance
 from uaibot.gpu.geometry import get_VEF_from_polytope, pairwise_edge_cross_directions
 
 FACE_COUNTS = (4, 6, 8, 12, 20)
 IDENTITY = np.eye(4)
 EXTENDED_ETA_VALUES = (0.0, 1e-3, 1e-2, 1e-1, 1.0)
+LSE_SWEEP_TEMPERATURES = (1e-4, 1e-3, 3e-3, 1e-2, 3e-2)
+HOLDER_GAMMA = 2.0
+HOLDER_EPS = 1e-3
 CIRCULAR_SCALE = 2.0 + sqrt(2.0)
 
 
@@ -156,15 +164,64 @@ def sample_configuration(seed):
     return faces_a, radius_a, faces_b, radius_b, htm_b
 
 
+def to_world_geometry(local_vertices, edges, normals, htm):
+    rotation, translation = htm[:3, :3], htm[:3, 3]
+    world_vertices = local_vertices @ rotation.T + translation
+    rotation_t = torch.from_numpy(rotation.T)
+    return world_vertices, (edges @ rotation_t)[None], (normals @ rotation_t)[None]
+
+
 def build_geometry(n_faces, radius, htm, elongation):
     vertices, fcl_faces, edges, normals = polyhedron_template(n_faces, elongation)
     local_vertices = radius * vertices
-    rotation, translation = htm[:3, :3], htm[:3, 3]
     shape = fcl.Convex(local_vertices, len(fcl_faces) // 4, fcl_faces)
-    obj = fcl.CollisionObject(shape, fcl.Transform(rotation, translation))
-    world_vertices = local_vertices @ rotation.T + translation
-    rotation_t = torch.from_numpy(rotation.T)
-    return obj, world_vertices, (edges @ rotation_t)[None], (normals @ rotation_t)[None]
+    obj = fcl.CollisionObject(shape, fcl.Transform(htm[:3, :3], htm[:3, 3]))
+    return (obj, *to_world_geometry(local_vertices, edges, normals, htm))
+
+
+def holder_at_pose(configuration, elongation, eta_cross):
+    faces_a, radius_a, faces_b, radius_b, htm_b = configuration
+    geometry = []
+    for faces, radius, pose in ((faces_a, radius_a, IDENTITY), (faces_b, radius_b, htm_b)):
+        vertices, _, edges, normals = polyhedron_template(faces, elongation)
+        v, e, n = to_world_geometry(radius * vertices, edges, normals, pose)
+        geometry.extend((torch.from_numpy(v)[None], e, torch.cat((n, -n), dim=1)))
+    return holder_distance(
+        *geometry, gamma=HOLDER_GAMMA, eps=HOLDER_EPS, eta_cross=eta_cross
+    )
+
+
+def benchmark_holder(seeds, elongation, eta_cross, repeats):
+    """Time the complete forward distance from cached local geometry and poses."""
+    latencies = np.empty((2, len(seeds), 2, repeats), dtype=np.int64)
+    axes = np.empty((2, len(seeds), 2), dtype=np.int64)
+    vertex_pairs = np.empty((2, len(seeds)), dtype=np.int64)
+    etas = (-1.0, eta_cross)
+
+    with torch.inference_mode():
+        for panel, stretch in enumerate((1.0, elongation)):
+            for faces in FACE_COUNTS:
+                polyhedron_template(faces, stretch)
+            warmup = (12, 0.5, 12, 0.5, IDENTITY)
+            for eta in etas:
+                holder_at_pose(warmup, stretch, eta)
+
+            for i, seed in enumerate(seeds):
+                configuration = sample_configuration(seed)
+                faces_a, _, faces_b, _, _ = configuration
+                va, _, ea, na = polyhedron_template(faces_a, stretch)
+                vb, _, eb, nb = polyhedron_template(faces_b, stretch)
+                vertex_pairs[panel, i] = len(va) * len(vb)
+                reduced_axes = 2 * (len(na) + len(nb) + len(ea) + len(eb))
+                axes[panel, i] = (reduced_axes, reduced_axes + 4 * len(ea) * len(eb))
+                for repeat in range(repeats):
+                    order = (0, 1) if (i + repeat) % 2 == 0 else (1, 0)
+                    for method in order:
+                        start = perf_counter_ns()
+                        holder_at_pose(configuration, stretch, etas[method])
+                        latencies[panel, i, method, repeat] = perf_counter_ns() - start
+
+    return latencies, axes, vertex_pairs
 
 
 def max_projection_gap(axes, vertices_a, vertices_b):
@@ -253,8 +310,22 @@ def smooth_min_scores(projections_a, projections_b, k, outer_temp):
     return outer_temp * (logsumexp(np.stack(minima) / outer_temp, axis=1) - log(n_axes))
 
 
+def lse_temperature_scores(projections_a, projections_b, temperatures):
+    """Use the same temperature in both conservative LSE reductions."""
+    temperatures = np.asarray(temperatures, dtype=float)
+    scale = temperatures[:, None, None]
+    soft_min_scaled = -(
+        logsumexp(-projections_a / scale, axis=2)
+        + logsumexp(projections_b / scale, axis=2)
+    )
+    return temperatures * (
+        logsumexp(soft_min_scaled, axis=1) - log(projections_a.shape[0])
+    )
+
+
 def evaluate_configuration(
-    configuration, elongation, eta_values, inner_temp, outer_temp, run_extended=False
+    configuration, elongation, eta_values, inner_temp, outer_temp,
+    run_extended=False, lse_temperatures=(),
 ):
     faces_a, radius_a, faces_b, radius_b, htm_b = configuration
     obj_a, va, ea, na = build_geometry(faces_a, radius_a, IDENTITY, elongation)
@@ -307,14 +378,19 @@ def evaluate_configuration(
                 projections_a, projections_b, inner_temp * log(2.0), outer_temp
             )
         )
-    return (*scores, sat_gap)
+    sweep = ()
+    if len(lse_temperatures):
+        sweep = lse_temperature_scores(projections_a, projections_b, lse_temperatures)
+    return (*scores, sat_gap, *sweep)
 
 
-def worker(seed, elongation, eta_values, inner_temp, outer_temp, run_extended=False):
+def worker(seed, elongation, eta_values, inner_temp, outer_temp,
+           run_extended=False, lse_temperatures=()):
     configuration = sample_configuration(seed)
     return seed, [
         evaluate_configuration(
-            configuration, stretch, eta_values, inner_temp, outer_temp, run_extended
+            configuration, stretch, eta_values, inner_temp, outer_temp,
+            run_extended, lse_temperatures,
         )
         for stretch in (1.0, elongation)
     ]
@@ -439,6 +515,16 @@ def main():
     )
     parser.add_argument("--lse-outer-temp", type=float, default=0.01)
     parser.add_argument(
+        "--lse-sweep", type=float, nargs="+", default=LSE_SWEEP_TEMPERATURES,
+        help="temperatures used in both reductions for the LSE-only plot",
+    )
+    parser.add_argument(
+        "--timing-samples", type=int, default=1024,
+        help="configurations to time per panel (0 skips timing)",
+    )
+    parser.add_argument("--timing-repeats", type=int, default=3)
+    parser.add_argument("--timing-eta-cross", type=float, default=0.01)
+    parser.add_argument(
         "--rate-denominator",
         choices=("all-separated", "above-tolerance"),
         default="all-separated",
@@ -447,14 +533,14 @@ def main():
     parser.add_argument(
         "--output-prefix",
         type=Path,
-        help="defaults to figure3, or figure3_extended in extended mode",
+        help="defaults to figure3_benchmark, or figure3_extended_benchmark in extended mode",
     )
     args = parser.parse_args()
     if args.eta_cross is None:
         args.eta_cross = EXTENDED_ETA_VALUES if args.run_extended else (0.01,)
     if args.output_prefix is None:
         args.output_prefix = Path(
-            "figure3_extended" if args.run_extended else "figure3"
+            "figure3_extended_benchmark" if args.run_extended else "figure3_benchmark"
         )
 
     if args.samples < 1 or args.workers < 1:
@@ -467,11 +553,16 @@ def main():
         )
     if any(
         not np.isfinite(temp) or temp <= 0
-        for temp in (args.lse_inner_temp, args.lse_outer_temp)
+        for temp in (args.lse_inner_temp, args.lse_outer_temp, *args.lse_sweep)
     ):
         parser.error("LSE temperatures must be finite and positive")
+    if args.timing_samples < 0 or args.timing_repeats < 1:
+        parser.error("--timing-samples must be nonnegative and --timing-repeats must be positive")
+    if not np.isfinite(args.timing_eta_cross) or args.timing_eta_cross <= 0:
+        parser.error("--timing-eta-cross must be finite and positive")
 
     torch.set_num_threads(1)
+    lse_temperatures = np.asarray(args.lse_sweep, dtype=float)
     compute = partial(
         worker,
         elongation=args.elongation,
@@ -479,9 +570,11 @@ def main():
         inner_temp=args.lse_inner_temp,
         outer_temp=args.lse_outer_temp,
         run_extended=args.run_extended,
+        lse_temperatures=lse_temperatures,
     )
     n_smoothed = len(SMOOTH_MIN_LABELS) if args.run_extended else 0
-    results = np.empty((2, args.samples, 4 + len(args.eta_cross) + n_smoothed))
+    score_columns = 4 + len(args.eta_cross) + n_smoothed
+    results = np.empty((2, args.samples, score_columns + len(lse_temperatures)))
     seeds = range(args.samples)
     if args.workers == 1:
         for seed, row in tqdm(map(compute, seeds), total=args.samples):
@@ -493,18 +586,19 @@ def main():
             ):
                 results[:, seed] = row
 
+    results, lse_sweep_scores = np.split(results, [score_columns], axis=-1)
     tolerances = np.logspace(-4, 1, 50)
     labels = [
-        "Hölder, reduced axes",
+        "HD-SDF",
         *(
             (
-                "Hölder, normalized cross"
+                "HD-SDF, $\eta_\times=0$"
                 if eta == 0
-                else rf"Hölder, $\eta_\times={eta:g}$"
+                else rf"HD-SDF, $\eta_\times={eta:g}$"
             )
             for eta in args.eta_cross
         ),
-        "Conservative LSE, reduced axes",
+        "LSE",
     ]
     lse_column = len(labels) - 1
     if args.run_extended:
@@ -517,33 +611,48 @@ def main():
         for clearance, panel_scores in zip(clearances, scores)
     ]
     rates, counts, eligible, totals = map(np.stack, zip(*panel_rates))
+    lse_panel_rates = [
+        false_positive_rates(clearance, sweep, tolerances, args.rate_denominator)
+        for clearance, sweep in zip(clearances, lse_sweep_scores)
+    ]
+    lse_sweep_rates, lse_sweep_counts, _, _ = map(np.stack, zip(*lse_panel_rates))
+    lse_sweep_labels = [f"τ = {temp:g}" for temp in lse_temperatures]
 
     pdf = args.output_prefix.with_suffix(".pdf")
     data = args.output_prefix.with_suffix(".npz")
+    lse_pdf = pdf.with_name(f"{pdf.stem}_lse_temperature.pdf")
     pdf.parent.mkdir(parents=True, exist_ok=True)
     extra_data = {}
     if args.run_extended:
-        from io import BytesIO
-
-        from pypdf import PdfWriter
-
-        smooth_columns = [0, *range(lse_column, len(labels))]
-        smooth_labels = [labels[0], "Exponential (LSE)", *SMOOTH_MIN_LABELS]
-        with PdfWriter() as pages:
-            for page_rates, page_labels in (
-                (rates[..., :lse_column], labels[:lse_column]),
-                (rates[..., smooth_columns], smooth_labels),
-            ):
-                page = BytesIO()
-                plot_fp_rates(
-                    tolerances, page_rates, page_labels, args.elongation, page
-                )
-                page.seek(0)
-                pages.append(page)
-            pages.write(pdf)
         extra_data["smooth_min_k"] = args.lse_inner_temp * log(2.0)
-    else:
-        plot_fp_rates(tolerances, rates, labels, args.elongation, pdf)
+    if args.timing_samples:
+        timing_seeds = np.linspace(
+            0, args.samples - 1, min(args.samples, args.timing_samples), dtype=np.int64
+        )
+        timing_ns, timing_axes, timing_pairs = benchmark_holder(
+            timing_seeds, args.elongation, args.timing_eta_cross, args.timing_repeats
+        )
+        extra_data.update(
+            holder_timing_ns=timing_ns,  # panel, configuration, method, repeat
+            holder_timing_seeds=timing_seeds,
+            holder_timing_methods=("reduced", "regularized"),
+            holder_timing_eta_cross=(-1.0, args.timing_eta_cross),
+            holder_timing_axis_counts=timing_axes,
+            holder_timing_vertex_pairs=timing_pairs,
+            holder_timing_gamma=HOLDER_GAMMA,
+            holder_timing_eps=HOLDER_EPS,
+            holder_timing_platform=platform.platform(),
+            holder_timing_torch_version=str(torch.__version__),
+            holder_timing_torch_threads=torch.get_num_threads(),
+            holder_timing_scope="serial CPU forward from cached local geometry and poses",
+        )
+        for name, panel_times in zip(("Platonic", "Elongated"), timing_ns):
+            pair_times = np.median(panel_times, axis=-1)
+            reduced_us, regularized_us = np.median(pair_times, axis=0) / 1000
+            ratio = np.median(pair_times[:, 1] / pair_times[:, 0])
+            print(f"{name} CPU | reduced {reduced_us:.1f} µs | regularized {regularized_us:.1f} µs "
+                  f"| median paired slowdown {ratio:.2f}×", flush=True)
+
     np.savez_compressed(
         data,
         tolerances=tolerances,
@@ -561,8 +670,35 @@ def main():
         elongation=args.elongation,
         lse_inner_temp=args.lse_inner_temp,
         lse_outer_temp=args.lse_outer_temp,
+        lse_sweep_temperatures=lse_temperatures,
+        lse_sweep_scores=lse_sweep_scores,
+        lse_sweep_rates=lse_sweep_rates,
+        lse_sweep_false_positives=lse_sweep_counts,
+        lse_sweep_labels=lse_sweep_labels,
         **extra_data,
     )
+    print(f"Wrote {data}", flush=True)
+
+    if args.run_extended:
+        from io import BytesIO
+
+        from pypdf import PdfWriter
+
+        smooth_columns = [0, *range(lse_column, len(labels))]
+        smooth_labels = [labels[0], "Exponential (LSE)", *SMOOTH_MIN_LABELS]
+        with PdfWriter() as pages:
+            for page_rates, page_labels in (
+                (rates[..., :lse_column], labels[:lse_column]),
+                (rates[..., smooth_columns], smooth_labels),
+            ):
+                page = BytesIO()
+                plot_fp_rates(tolerances, page_rates, page_labels, args.elongation, page)
+                page.seek(0)
+                pages.append(page)
+            pages.write(pdf)
+    else:
+        plot_fp_rates(tolerances, rates, labels, args.elongation, pdf)
+    plot_fp_rates(tolerances, lse_sweep_rates, lse_sweep_labels, args.elongation, lse_pdf)
     for i, (name, d, sat) in enumerate(
         zip(("Platonic", "Elongated"), clearances, sat_gaps)
     ):
@@ -577,7 +713,7 @@ def main():
             print(
                 f"{name} | eta_cross=0 | false contacts: {false_contacts:,} | missed contacts: {missed_contacts:,}"
             )
-    print(f"Wrote {pdf} and {data}")
+    print(f"Wrote {pdf} and {lse_pdf}")
 
 
 if __name__ == "__main__":
