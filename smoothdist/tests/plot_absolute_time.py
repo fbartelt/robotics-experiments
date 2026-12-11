@@ -1,3 +1,4 @@
+# %%
 import pickle
 import numpy as np
 import plotly.graph_objects as go
@@ -136,13 +137,14 @@ colors = {
 for m in methods:
     if m in plot_data:  # only if data exists
         m_ = "HD-SDF" if m == "HDSDF" else m
+        name = "ESDF" if m_ == "SDF" else m_
         add_trace_with_band_single(
             fig,
             plot_data[m]["x"],
             plot_data[m]["y"],
             plot_data[m]["y_lo"],
             plot_data[m]["y_hi"],
-            name=m_,
+            name=name,
             color=colors[m],
             show_legend=True,
         )
@@ -173,79 +175,127 @@ def complexity(solidA, solidB):
     return va * va * vb + va * vb * vb  # |VA|²|VB| + |VA||VB|²
 
 
-# ----- sort GPU data by complexity -----
-pairs = []
-for (sA, sB), t in time_GPU.items():
-    pairs.append((complexity(sA, sB), t))
-pairs.sort(key=lambda x: x[0])
-gpu_x = [p[0] for p in pairs]
-gpu_y = [p[1] for p in pairs]
+# Put the geometry codes on the GPU markers once for all four curves.
+# A complexity can identify more than one pair, so keep the pair names here.
+solid_codes = {"tetra": "T", "cube": "C", "octa": "O", "dodeca": "D", "icosa": "I"}
+solid_names = {
+    "tetra": "Tetrahedron",
+    "cube": "Cube",
+    "octa": "Octahedron",
+    "dodeca": "Dodecahedron",
+    "icosa": "Icosahedron",
+}
+label_positions = {
+    # ("tetra", "tetra"): "bottom right",
+    # ("tetra", "cube"): "bottom left",
+    ("octa", "octa"): "top center",
+    ("tetra", "icosa"): "top center",
+    ("tetra", "octa"): "top center",
+    ("octa", "icosa"): "top center",
+    ("cube", "icosa"): "top center",
+    # ("tetra", "dodeca"): "top left",
+    # ("octa", "dodeca"): "top left",
+    ("icosa", "icosa"): "top center",
+    ("dodeca", "dodeca"): "top center",
+}
 
-# Add GPU points to the existing figure (fig)
-fig.add_trace(
-    go.Scatter(
-        x=gpu_x,
-        y=gpu_y,
-        name="HD-SDF (GPU)",
-        mode="lines+markers",
-        line=dict(color=colors["GPU"], width=line_width),
-        showlegend=True,
+# Break ties in x by GPU time so the line enters at the lower marker.
+ordered_gpu_timings = sorted(
+    time_GPU.items(), key=lambda item: (complexity(*item[0]), item[1])
+)
+gpu_pairs, gpu_y = zip(*ordered_gpu_timings)
+gpu_x = [complexity(*pair) for pair in gpu_pairs]
+
+
+def ggg():
+    fig.add_trace(
+        go.Scatter(
+            x=gpu_x,
+            y=gpu_y,
+            name="HD-SDF (GPU)",
+            legendgroup="gpu",
+            mode="lines+markers",
+            line=dict(color=colors["GPU"], width=line_width),
+            customdata=[f"{solid_names[a]} × {solid_names[b]}" for a, b in gpu_pairs],
+            hovertemplate="%{customdata}: %{y:.3e} s",
+            showlegend=True,
+        )
     )
-)
-# ----------------------------------------------------
-# Log axes
-fig.update_xaxes(
-    type="log",
-    title_text=r"$\Large|\mathcal{V}(\mathcal{A})|^2|\mathcal{V}(\mathcal{B})| + |\mathcal{V}(\mathcal{A})||\mathcal{V}(\mathcal{B})|^2$",
-    showline=True,
-    linewidth=1,
-    linecolor="black",
-    mirror=True,
-)
-fig.update_yaxes(
-    type="log",
-    title_text="Time (seconds)",
-    showline=True,
-    linewidth=1,
-    linecolor="black",
-    mirror=True,
-)
+    fig.add_trace(
+        go.Scatter(
+            x=gpu_x,
+            y=gpu_y,
+            legendgroup="gpu",
+            mode="markers+text",
+            # Invisible markers keep the text clear of the visible markers and line.
+            marker=dict(size=2, opacity=0),
+            text=[f"{solid_codes[a]}×{solid_codes[b]}" for a, b in gpu_pairs],
+            textposition=[
+                label_positions.get(pair, "bottom center") for pair in gpu_pairs
+            ],
+            textfont=dict(size=18, color="black"),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+    # ----------------------------------------------------
+    # Log axes
+    fig.update_xaxes(
+        type="log",
+        title_text=r"$\Large|\mathcal{V}(\mathcal{A})|^2|\mathcal{V}(\mathcal{B})| + |\mathcal{V}(\mathcal{A})||\mathcal{V}(\mathcal{B})|^2$",
+        showline=True,
+        linewidth=1,
+        linecolor="black",
+        mirror=True,
+    )
+    fig.update_yaxes(
+        type="log",
+        title_text="Time (seconds)",
+        showline=True,
+        linewidth=1,
+        linecolor="black",
+        mirror=True,
+    )
 
-# Add a border rectangle around the entire plot area
-fig.add_shape(
-    type="rect",
-    xref="paper",
-    yref="paper",
-    x0=0,
-    y0=0,
-    x1=1,
-    y1=1,
-    line=dict(color="black", width=2),
-)
+    # Add a border rectangle around the entire plot area
+    fig.add_shape(
+        type="rect",
+        xref="paper",
+        yref="paper",
+        x0=0,
+        y0=0,
+        x1=1,
+        y1=1,
+        line=dict(color="black", width=2),
+    )
 
-# Layout
-fig.update_layout(
-    # title="Computation time vs. complexity",
-    template="plotly_white",
-    hovermode="x unified",
-    legend=dict(
-        orientation="h",
-        yanchor="top",
-        y=0.99,
-        xanchor="left",
-        x=0.01,
-        bgcolor="rgba(255,255,255,0.7)",
-    ),
-    font=dict(size=font_size),
-    margin=dict(l=90, r=10, t=10, b=90, pad=0),
-)
-fig.update_xaxes(
-    automargin=False,
-    title_standoff=15,
-)  # kills the extra space reserved for axis title ticks
-fig.update_yaxes(
-    automargin=False,
-    title_standoff=15,
-)
-# fig.show()
-fig.write_image("absolute_time.pdf", width=1200, height=480)
+    # Layout
+    fig.update_layout(
+        # title="Computation time vs. complexity",
+        template="plotly_white",
+        hovermode="x unified",
+        legend=dict(
+            orientation="h",
+            yanchor="top",
+            y=0.99,
+            xanchor="left",
+            x=0.01,
+            bgcolor="rgba(255,255,255,0.7)",
+        ),
+        font=dict(size=font_size),
+        margin=dict(l=90, r=10, t=10, b=90, pad=0),
+    )
+    fig.update_xaxes(
+        automargin=False,
+        title_standoff=15,
+    )  # kills the extra space reserved for axis title ticks
+    fig.update_yaxes(
+        automargin=False,
+        title_standoff=15,
+    )
+    # fig.show()
+    fig.write_image("absolute_time.pdf", width=1200, height=480)
+
+
+ggg()
+print("Saved Figure")
