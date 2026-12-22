@@ -6,19 +6,26 @@ from pathlib import Path
 import numpy as np
 from uaibot import Simulation
 
-from uav_presets import create_crazyflie, create_omnicopter, create_x500
+from uaibot.robot._create_uavs import create_crazyflie, create_omnicopter, create_x500
 
+class Aux:
+    def __init__(self, model):
+        self.model = model
+        self.headless = False
+
+default_model = "crazyflie"
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    # parser = argparse.ArgumentParser(description=__doc__)
     factories = {
         "crazyflie": create_crazyflie,
         "x500": create_x500,
         "omnicopter": create_omnicopter,
     }
-    parser.add_argument("model", choices=factories, nargs="?", default="crazyflie")
-    parser.add_argument("--headless", action="store_true", help="Skip HTML generation")
-    args = parser.parse_args()
+    # parser.add_argument("model", choices=factories, nargs="?", default="crazyflie")
+    # parser.add_argument("--headless", action="store_true", help="Skip HTML generation")
+    # args = parser.parse_args()
+    args = Aux(default_model)
 
     dt = 0.01
     size = 0.15 if args.model == "crazyflie" else 0.55
